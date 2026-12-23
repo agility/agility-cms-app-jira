@@ -85,6 +85,11 @@ export interface Link {
 	content: ContentRef
 	connectionId: string
 	provider: ProviderId
+	/**
+	 * The provider site the task is on. Task ids are only unique within a site, so a provider event is matched on both.
+	 * Links saved before this field existed don't have it: see `linkSite` in lib/work.ts.
+	 */
+	siteId?: string
 	taskExternalId: string
 	/** The provider's handle on the backlink we wrote on its side (Jira remote link id, Linear attachment id). */
 	backlinkRef?: string

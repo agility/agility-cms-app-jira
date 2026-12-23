@@ -27,6 +27,7 @@ export interface WorkStore {
 	saveTokens(connectionId: string, tokens: Tokens): Promise<void>
 
 	listLinks(content: ContentRef): Promise<Link[]>
+	/** Every link to this task id, on ANY site: task ids repeat across sites, so callers match the site as well. */
 	listLinksForTask(provider: Link["provider"], taskExternalId: string): Promise<Link[]>
 	/** For the content dashboard (phase 2): every link on an instance. */
 	listLinksForInstance(instanceGuid: string): Promise<Link[]>
