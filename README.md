@@ -70,7 +70,7 @@ npm run dev            # http://localhost:3071/dev-host
 runs with no Agility instance and no Atlassian site: connect, link, create and unlink against an in-memory tracker.
 
 To use real Jira, register an OAuth 2.0 (3LO) app at developer.atlassian.com with the callback
-`${APP_URL}/api/connect/callback` and the scopes `read:jira-work write:jira-work read:jira-user manage:jira-webhook
+`${APP_URL}/api/connect/callback` (the app must be installed in Agility from that same origin) and the scopes `read:jira-work write:jira-work read:jira-user manage:jira-webhook
 offline_access`, then set `WORK_PROVIDER=jira`, `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`.
 
 ## Checks

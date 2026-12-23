@@ -2,10 +2,10 @@ import "server-only"
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 
-import type { Session, TaskProviderAdapter, Tokens } from "./core/adapter.ts"
+import type { ProviderEvent, Session, TaskProviderAdapter, Tokens } from "./core/adapter.ts"
 import { backlinkFor } from "./core/content-ref.ts"
 import type { Backlink, Connection, ContentRef, CreateTaskInput, Link, ProviderId } from "./core/types.ts"
-import type { AgilityCaller } from "./agility/identity.ts"
+import { AuthError, type AgilityCaller } from "./agility/identity.ts"
 import { createJiraAdapter } from "./providers/jira/adapter.ts"
 import { createMockAdapter } from "./providers/mock/adapter.ts"
 import { createMemoryStore } from "./store/memory.ts"
@@ -89,9 +89,15 @@ export const redirectUri = () => `${appUrl()}/api/connect/callback`
  * Two kinds of connect (Joel, 2026-10-12): an Agility admin authorizes a provider site for the instance first; then
  * each editor connects their own account, which must be to that same site. The admin's connection is kept for work no
  * editor is present for: webhooks, and backlink updates when a link's creator has disconnected.
+ *
+ * `caller` is whoever is finishing the connect, verified by withCaller. It must be the editor the state was signed
+ * for: the provider's consent can be approved in any browser, so the signed state alone doesn't say whose it is.
  */
-export const completeConnect = async (code: string, state: string): Promise<Connection> => {
+export const completeConnect = async (code: string, state: string, caller: AgilityCaller): Promise<Connection> => {
 	const s = readState(state)
+	if (s.instanceGuid !== caller.instanceGuid || s.userId !== caller.userId) {
+		throw new AuthError("This sign-in was started by a different Agility user. Start again from Agility.")
+	}
 	const a = adapter()
 	if (s.provider !== a.id) throw new Error("This sign-in was started for a different provider.")
 	const setup = await store().getSetup(s.instanceGuid, a.id)
@@ -221,6 +227,7 @@ const saveLink = async (caller: AgilityCaller, c: Connection, s: Session, ctx: C
 		content: ctx.ref,
 		connectionId: c.id,
 		provider: a.id,
+		siteId: c.siteId,
 		taskExternalId: task.externalId,
 		backlinkRef: ref,
 		createdByUserId: existing?.createdByUserId ?? caller.userId,
@@ -252,19 +259,36 @@ export const refreshLinks = async (caller: AgilityCaller, ref: ContentRef) => {
 	const links = await store().listLinks(ref)
 	for (const l of links) {
 		const task = await adapter().getTask(s, l.taskExternalId)
-		if (task) await store().saveLink({ ...l, snapshot: task, lastSyncedAt: new Date().toISOString() })
+		if (task) await store().saveLink({ ...l, siteId: l.siteId ?? c.siteId, snapshot: task, lastSyncedAt: new Date().toISOString() })
 	}
 	return store().listLinks(ref)
 }
 
 // --- sync: provider → Agility --------------------------------------------------------------------------------
 
+/**
+ * The site a link's task is on. Links saved before `siteId` existed fall back to the site their instance is
+ * authorized for, which is the only site a link could have been made on.
+ */
+const linkSite = async (l: Link): Promise<string | undefined> => l.siteId ?? (await store().getSetup(l.content.instanceGuid, l.provider))?.siteId
+
 /** A verified provider webhook: refresh the snapshot of every link to the changed issue, with the admin's authorization. */
 export const handleProviderWebhook = async (headers: Headers, rawBody: string) => {
+	const events = await adapter().verifyWebhook(headers, rawBody)
+	await applyProviderEvents(events)
+	return events.length
+}
+
+/** Apply provider events to the links they are about: same provider, same site, same task. */
+export const applyProviderEvents = async (events: ProviderEvent[]) => {
 	const a = adapter()
-	const events = await a.verifyWebhook(headers, rawBody)
 	for (const e of events) {
-		const links = await store().listLinksForTask(a.id, e.taskExternalId)
+		// An event that doesn't name its site can't be matched to anyone's links.
+		if (!e.siteId) continue
+		const links: Link[] = []
+		for (const l of await store().listLinksForTask(a.id, e.taskExternalId)) {
+			if ((await linkSite(l)) === e.siteId) links.push({ ...l, siteId: e.siteId })
+		}
 		if (!links.length) continue
 		if (e.type === "task_deleted") {
 			for (const l of links) await store().saveLink({ ...l, snapshot: { ...l.snapshot, rawStatus: "Deleted in Jira" }, lastSyncedAt: new Date().toISOString() })
@@ -278,7 +302,6 @@ export const handleProviderWebhook = async (headers: Headers, rawBody: string) =
 		if (!task) continue
 		for (const l of links) await store().saveLink({ ...l, snapshot: task, lastSyncedAt: new Date().toISOString() })
 	}
-	return events.length
 }
 
 // --- sync: Agility → provider --------------------------------------------------------------------------------

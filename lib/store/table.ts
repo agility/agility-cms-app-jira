@@ -15,7 +15,7 @@ import { contentKey, type WorkStore } from "./store.ts"
  *   workSetups       PK instanceGuid   RK provider      cols provider, siteId
  *   workConnections  PK "c"            RK id            cols instanceGuid, userId, provider, siteId
  *   workTokens       PK "t"            RK id            sealed Tokens (AES-256-GCM, WORK_TOKEN_KEY)
- *   workLinks        PK contentKey     RK id            cols provider, taskExternalId, instanceGuid
+ *   workLinks        PK contentKey     RK id            cols provider, taskExternalId, instanceGuid, siteId
  *
  * The panel's hot path (a content item's links) is one partition read. Everything else is a filtered scan, which is fine
  * at hundreds of rows; revisit with index tables if an instance ever has tens of thousands of links.
@@ -121,7 +121,9 @@ export const createTableStore = (cfg: TableStoreConfig): WorkStore => {
 				json: JSON.stringify(l),
 				provider: l.provider,
 				taskExternalId: l.taskExternalId,
-				instanceGuid: l.content.instanceGuid
+				instanceGuid: l.content.instanceGuid,
+				// Empty on rows written before links carried their site; filled in the next time the link is saved.
+				siteId: l.siteId ?? ""
 			}),
 		deleteLink: async (id) => {
 			// The id alone doesn't give the partition; find the row first (links are few per content item).

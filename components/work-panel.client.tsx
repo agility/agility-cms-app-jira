@@ -58,16 +58,22 @@ export const WorkPanel = ({ kind }: { kind: "item" | "page" }) => {
 		load()
 	}, [load])
 
-	// The connect popup reports back with a postMessage, then closes.
+	// The connect popup hands back what the provider returned, then closes. Finishing the connect is this panel's
+	// job, because only the panel can prove which Agility editor is asking.
 	useEffect(() => {
-		const onMessage = (e: MessageEvent) => {
-			if (e.data?.type !== "agility-work:connected") return
-			if (!e.data.ok) setError(e.data.error ?? "Couldn't connect.")
+		const onMessage = async (e: MessageEvent) => {
+			if (e.origin !== window.location.origin || e.data?.type !== "agility-work:connect") return
+			try {
+				if (!e.data.ok) throw new Error("Couldn't connect. Start again.")
+				await api("/api/connect/complete", { method: "POST", body: JSON.stringify({ code: e.data.code, state: e.data.state }) })
+			} catch (err) {
+				setError(describe(err))
+			}
 			load()
 		}
 		window.addEventListener("message", onMessage)
 		return () => window.removeEventListener("message", onMessage)
-	}, [load])
+	}, [api, load])
 
 	const act = async (fn: () => Promise<unknown>) => {
 		setBusy(true)
